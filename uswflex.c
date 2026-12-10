@@ -257,13 +257,19 @@ static int poemgr_uswflex_disable_chip(struct poemgr_ctx *ctx)
 	return 0;
 }
 
+/* PD69104 power registers have a resolution of 1 W */
+static int poemgr_uswflex_w_to_mw(int watts)
+{
+	return watts < 0 ? watts : watts * 1000;
+}
+
 static int poemgr_uswflex_update_port_status(struct poemgr_ctx *ctx, int port)
 {
 	struct poemgr_pse_chip *psechip = poemgr_profile_pse_chip_get(ctx->profile, USWLFEX_NUM_PSE_CHIP_IDX);
 	struct poemgr_port_status *port_status = &ctx->ports[port].status;
 
+	/* power and power_limit are reported in mW for both PSE variants */
 	if (uswflex_pse_type == USWFLEX_PSE_RTL8238B) {
-		/* mW */
 		port_status->power = rtl8238b_port_power_get(psechip, port);
 		port_status->active = rtl8238b_port_power_good_get(psechip, port);
 		port_status->power_limit = rtl8238b_port_power_limit_get(psechip, port);
@@ -274,9 +280,9 @@ static int poemgr_uswflex_update_port_status(struct poemgr_ctx *ctx, int port)
 		return 0;
 	}
 
-	port_status->power = pd69104_port_power_consumption_get(psechip, port);
+	port_status->power = poemgr_uswflex_w_to_mw(pd69104_port_power_consumption_get(psechip, port));
 	port_status->active = pd69104_port_power_good_get(psechip, port);
-	port_status->power_limit = pd69104_port_power_limit_get(psechip, port);
+	port_status->power_limit = poemgr_uswflex_w_to_mw(pd69104_port_power_limit_get(psechip, port));
 	port_status->enabled = pd69104_port_operation_mode_get(psechip, port) == PD69104_REG_OPMD_AUTO;
 	port_status->faults = pd69104_port_faults_get(psechip, port);
 	port_status->poe_class = pd69104_port_poe_class_get(psechip, port);
@@ -309,6 +315,10 @@ static int poemgr_uswflex_update_output_status(struct poemgr_ctx *ctx)
 			break;
 		}
 	}
+
+	/* Reported in mW, as the other profiles do; configured in W */
+	if (ctx->output_status.power_budget > 0)
+		ctx->output_status.power_budget *= 1000;
 
 	return 0;
 }
