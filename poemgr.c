@@ -141,6 +141,34 @@ static json_object *poemgr_create_port_fault_array(int faults)
 	return arr;
 }
 
+/*
+ * Report what is known while the profile is not ready, e.g. which PSE is
+ * fitted, so users can tell why PoE is not running.
+ */
+static void poemgr_show_not_ready(struct poemgr_ctx *ctx)
+{
+	struct json_object *root_obj, *pse_arr, *pse_obj;
+	struct poemgr_pse_chip *pse_chip;
+
+	root_obj = json_object_new_object();
+	json_object_object_add(root_obj, "profile", json_object_new_string(ctx->profile->name));
+	json_object_object_add(root_obj, "ready", json_object_new_boolean(0));
+
+	pse_arr = json_object_new_array();
+	json_object_object_add(root_obj, "pse", pse_arr);
+	for (int i = 0; i < ctx->profile->num_pse_chips; i++) {
+		pse_chip = &ctx->profile->pse_chips[i];
+		pse_obj = json_object_new_object();
+		json_object_array_add(pse_arr, pse_obj);
+
+		if (pse_chip->model)
+			json_object_object_add(pse_obj, "model", json_object_new_string(pse_chip->model));
+	}
+
+	fprintf(stdout, "%s\n", json_object_to_json_string_ext(root_obj, JSON_C_TO_STRING_PRETTY));
+	json_object_put(root_obj);
+}
+
 int poemgr_show(struct poemgr_ctx *ctx)
 {
 	struct json_object *root_obj, *ports_obj, *port_obj, *pse_arr, *pse_obj, *input_obj, *output_obj;
@@ -153,6 +181,7 @@ int poemgr_show(struct poemgr_ctx *ctx)
 
 	if(!ctx->profile->ready(ctx)) {
 		fprintf(stderr, "Profile disabled. Enable profile first.\n");
+		poemgr_show_not_ready(ctx);
 		return 1;
 	}
 

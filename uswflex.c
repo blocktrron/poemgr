@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <linux/i2c.h>
@@ -27,6 +29,15 @@
 /* Manufacturer field of the ID register (0x1B) */
 #define USWFLEX_PSE_MFR_MICROSEMI	5
 #define USWFLEX_PSE_MFR_REALTEK		7
+
+/*
+ * Board EEPROM: big-endian BOM number (bits 23:8) and revision (bits 7:0).
+ * Ubiquiti fits the RTL8238B from BOM 113-03909 revision 50 on.
+ */
+#define USWFLEX_EEPROM_MTD_NAME		"eeprom"
+#define USWFLEX_EEPROM_BOMREV_OFFSET	0x10
+#define USWFLEX_BOM_RTL8238B		3909
+#define USWFLEX_BOM_RTL8238B_MIN_REV	50
 
 #define USWFLEX_PSE_READY_TIMEOUT_MS	3000
 #define USWFLEX_PSE_READY_POLL_MS	50
@@ -70,6 +81,69 @@ static int uswflex_pse_mfr_read(void)
 out:
 	close(fd);
 	return ret;
+}
+
+static int uswflex_mtd_find(const char *name, char *path, size_t len)
+{
+	char line[128], quoted[64];
+	int idx, ret = -1;
+	FILE *f;
+
+	f = fopen("/proc/mtd", "r");
+	if (!f)
+		return -1;
+
+	snprintf(quoted, sizeof(quoted), "\"%s\"", name);
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, "mtd%d:", &idx) == 1 && strstr(line, quoted)) {
+			snprintf(path, len, "/dev/mtd%d", idx);
+			ret = 0;
+			break;
+		}
+	}
+
+	fclose(f);
+	return ret;
+}
+
+/*
+ * Tell which PSE is fitted from the board EEPROM. This works while the PSE
+ * is not powered, but is only used for reporting; the PSE is always driven
+ * according to its ID register.
+ */
+static const char *uswflex_pse_model_from_eeprom(void)
+{
+	unsigned int bom, rev;
+	uint32_t bomrev;
+	uint8_t buf[4];
+	char path[32];
+	int fd;
+
+	if (uswflex_mtd_find(USWFLEX_EEPROM_MTD_NAME, path, sizeof(path)))
+		return NULL;
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return NULL;
+
+	if (pread(fd, buf, sizeof(buf), USWFLEX_EEPROM_BOMREV_OFFSET) != sizeof(buf)) {
+		close(fd);
+		return NULL;
+	}
+	close(fd);
+
+	bomrev = (uint32_t)buf[0] << 24 | (uint32_t)buf[1] << 16 |
+		 (uint32_t)buf[2] << 8 | buf[3];
+	if (bomrev == 0xffffffff || bomrev == 0)
+		return NULL;
+
+	bom = (bomrev >> 8) & 0xffff;
+	rev = bomrev & 0xff;
+
+	if (bom == USWFLEX_BOM_RTL8238B && rev >= USWFLEX_BOM_RTL8238B_MIN_REV)
+		return "RTL8238B";
+
+	return "PD69104";
 }
 
 static int uswflex_pse_detect(struct poemgr_ctx *ctx)
@@ -212,8 +286,12 @@ static int poemgr_uswflex_ready(struct poemgr_ctx *ctx) {
 	struct poemgr_pse_chip *psechip = poemgr_profile_pse_chip_get(ctx->profile, USWLFEX_NUM_PSE_CHIP_IDX);
 
 	/* Check if PSE is up. */
-	if (uswflex_pse_detect(ctx))
+	if (uswflex_pse_detect(ctx)) {
+		/* Still report which PSE is fitted */
+		if (!psechip->model)
+			psechip->model = uswflex_pse_model_from_eeprom();
 		return 0;
+	}
 
 	if (uswflex_pse_type == USWFLEX_PSE_RTL8238B)
 		return rtl8238b_device_online(psechip) && rtl8238b_firmware_loaded(psechip) == 1;
