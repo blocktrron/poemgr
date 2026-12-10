@@ -32,12 +32,16 @@
 
 /*
  * Board EEPROM: big-endian BOM number (bits 23:8) and revision (bits 7:0).
- * Ubiquiti fits the RTL8238B from BOM 113-03909 revision 50 on.
+ * Ubiquiti's 7.6.11 firmware drives the RTL8238B from BOM 113-03909
+ * revision 50 on. Its PSE driver also loads separate RTL8238C firmware on
+ * BOM 113-04100 from revision 49 on, which is not publicly available yet.
  */
 #define USWFLEX_EEPROM_MTD_NAME		"eeprom"
 #define USWFLEX_EEPROM_BOMREV_OFFSET	0x10
 #define USWFLEX_BOM_RTL8238B		3909
 #define USWFLEX_BOM_RTL8238B_MIN_REV	50
+#define USWFLEX_BOM_RTL8238C		4100
+#define USWFLEX_BOM_RTL8238C_MIN_REV	49
 
 #define USWFLEX_PSE_READY_TIMEOUT_MS	3000
 #define USWFLEX_PSE_READY_POLL_MS	50
@@ -55,6 +59,8 @@ enum uswflex_pse_type {
 	USWFLEX_PSE_UNKNOWN,
 	USWFLEX_PSE_PD69104,
 	USWFLEX_PSE_RTL8238B,
+	/* Needs firmware we do not have; recognised so it is never fed RTL8238B firmware */
+	USWFLEX_PSE_RTL8238C,
 };
 
 static enum uswflex_pse_type uswflex_pse_type = USWFLEX_PSE_UNKNOWN;
@@ -108,10 +114,11 @@ static int uswflex_mtd_find(const char *name, char *path, size_t len)
 
 /*
  * Tell which PSE is fitted from the board EEPROM. This works while the PSE
- * is not powered, but is only used for reporting; the PSE is always driven
- * according to its ID register.
+ * is not powered. It is used for reporting, and to keep RTL8238B firmware
+ * away from the RTL8238C; otherwise the PSE is driven according to its ID
+ * register.
  */
-static const char *uswflex_pse_model_from_eeprom(void)
+static enum uswflex_pse_type uswflex_pse_type_from_eeprom(void)
 {
 	unsigned int bom, rev;
 	uint32_t bomrev;
@@ -120,30 +127,47 @@ static const char *uswflex_pse_model_from_eeprom(void)
 	int fd;
 
 	if (uswflex_mtd_find(USWFLEX_EEPROM_MTD_NAME, path, sizeof(path)))
-		return NULL;
+		return USWFLEX_PSE_UNKNOWN;
 
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
-		return NULL;
+		return USWFLEX_PSE_UNKNOWN;
 
 	if (pread(fd, buf, sizeof(buf), USWFLEX_EEPROM_BOMREV_OFFSET) != sizeof(buf)) {
 		close(fd);
-		return NULL;
+		return USWFLEX_PSE_UNKNOWN;
 	}
 	close(fd);
 
 	bomrev = (uint32_t)buf[0] << 24 | (uint32_t)buf[1] << 16 |
 		 (uint32_t)buf[2] << 8 | buf[3];
 	if (bomrev == 0xffffffff || bomrev == 0)
-		return NULL;
+		return USWFLEX_PSE_UNKNOWN;
 
 	bom = (bomrev >> 8) & 0xffff;
 	rev = bomrev & 0xff;
 
 	if (bom == USWFLEX_BOM_RTL8238B && rev >= USWFLEX_BOM_RTL8238B_MIN_REV)
-		return "RTL8238B";
+		return USWFLEX_PSE_RTL8238B;
 
-	return "PD69104";
+	if (bom == USWFLEX_BOM_RTL8238C)
+		return rev >= USWFLEX_BOM_RTL8238C_MIN_REV ? USWFLEX_PSE_RTL8238C : USWFLEX_PSE_UNKNOWN;
+
+	return USWFLEX_PSE_PD69104;
+}
+
+static const char *uswflex_pse_model(enum uswflex_pse_type type)
+{
+	switch (type) {
+	case USWFLEX_PSE_PD69104:
+		return "PD69104";
+	case USWFLEX_PSE_RTL8238B:
+		return "RTL8238B";
+	case USWFLEX_PSE_RTL8238C:
+		return "RTL8238C";
+	default:
+		return NULL;
+	}
 }
 
 static int uswflex_pse_detect(struct poemgr_ctx *ctx)
@@ -162,6 +186,11 @@ static int uswflex_pse_detect(struct poemgr_ctx *ctx)
 		uswflex_pse_type = USWFLEX_PSE_PD69104;
 		return 0;
 	case USWFLEX_PSE_MFR_REALTEK:
+		if (uswflex_pse_type_from_eeprom() == USWFLEX_PSE_RTL8238C) {
+			psechip->model = uswflex_pse_model(USWFLEX_PSE_RTL8238C);
+			uswflex_pse_type = USWFLEX_PSE_RTL8238C;
+			return 0;
+		}
 		if (rtl8238b_init(psechip, USWFLEX_PSE_I2C_BUS, USWFLEX_PSE_I2C_ADDR, USWFLEX_PSE_PORTMASK))
 			return -1;
 		uswflex_pse_type = USWFLEX_PSE_RTL8238B;
@@ -289,9 +318,12 @@ static int poemgr_uswflex_ready(struct poemgr_ctx *ctx) {
 	if (uswflex_pse_detect(ctx)) {
 		/* Still report which PSE is fitted */
 		if (!psechip->model)
-			psechip->model = uswflex_pse_model_from_eeprom();
+			psechip->model = uswflex_pse_model(uswflex_pse_type_from_eeprom());
 		return 0;
 	}
+
+	if (uswflex_pse_type == USWFLEX_PSE_RTL8238C)
+		return 0;
 
 	if (uswflex_pse_type == USWFLEX_PSE_RTL8238B)
 		return rtl8238b_device_online(psechip) && rtl8238b_firmware_loaded(psechip) == 1;
@@ -316,6 +348,11 @@ static int poemgr_uswflex_enable_chip(struct poemgr_ctx *ctx) {
 			}
 			usleep(USWFLEX_PSE_READY_POLL_MS * 1000);
 		}
+	}
+
+	if (uswflex_pse_type == USWFLEX_PSE_RTL8238C) {
+		fprintf(stderr, "This switch has an RTL8238C PSE, which needs firmware that is not supported yet\n");
+		return 1;
 	}
 
 	/* The RTL8238B loses its firmware whenever it is powered down */
