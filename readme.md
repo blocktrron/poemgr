@@ -39,6 +39,8 @@ Displays information about the current state of PoE outputs as well as PSE chips
 
 This command does not modify the state of PoE functionality.
 
+`power_budget` and the port `power` and `power_limit` are reported in mW. The `power_budget` option in `/etc/config/poemgr` is set in W.
+
 ```
 {
   "profile":"usw-flex",
@@ -46,14 +48,14 @@ This command does not modify the state of PoE functionality.
     "type":"802.3af"
   },
   "output":{
-    "power_budget":8,
+    "power_budget":8000,
     "ports":{
       "0":{
         "enabled":true,
         "active":false,
         "poe_class":-1,
         "power":0,
-        "power_limit":20,
+        "power_limit":20000,
         "name":"lan5",
         "faults":[
           "open-circuit"
@@ -64,7 +66,7 @@ This command does not modify the state of PoE functionality.
         "active":false,
         "poe_class":-1,
         "power":0,
-        "power_limit":20,
+        "power_limit":20000,
         "name":"lan4",
         "faults":[
           "open-circuit"
@@ -75,7 +77,7 @@ This command does not modify the state of PoE functionality.
         "active":false,
         "poe_class":-1,
         "power":0,
-        "power_limit":20,
+        "power_limit":20000,
         "name":"lan3",
         "faults":[
           "open-circuit"
@@ -85,8 +87,8 @@ This command does not modify the state of PoE functionality.
         "enabled":true,
         "active":true,
         "poe_class":0,
-        "power":2,
-        "power_limit":20,
+        "power":2000,
+        "power_limit":20000,
         "name":"lan2",
         "faults":[
         ]

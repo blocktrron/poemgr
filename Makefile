@@ -8,6 +8,7 @@ OBJ += pd69104.o
 OBJ += poemgr.o
 OBJ += psx10.o
 OBJ += psx28.o
+OBJ += rtl8238b.o
 OBJ += rtl8239.o
 OBJ += uswflex.o
 
