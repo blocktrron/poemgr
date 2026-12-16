@@ -77,7 +77,6 @@ static int poemgr_psx10_update_port_status(struct poemgr_ctx *ctx, int port) {
 	port_status->faults = ip8008_port_faults_get(psechip, port);
 	port_status->poe_class = ip8008_port_poe_class_get(psechip, port);
 	if (port_status->poe_class > 0b1000) {
-		port_status->poe_class = 0;
 		switch(port_status->poe_class) {
 			case 0b1001:
 			case 0b1010:
@@ -86,6 +85,7 @@ static int poemgr_psx10_update_port_status(struct poemgr_ctx *ctx, int port) {
 			default:
 				break;
 		}
+		port_status->poe_class = -1;
 	}
 
 	return 0;
